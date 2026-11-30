@@ -38,8 +38,8 @@
 
 .number {
 	position: absolute;
-	top: 0;
-	left: 0;
+	bottom: 100%;
+	left: -2px;
 	padding: 0 4px;
 	background: #e02020;
 	color: #fff;

@@ -11,7 +11,7 @@ RUN VITE_API_URL= npm run build
 FROM python:3.12-slim
 # 1: добавить torch (CPU) и зависимости инференса; образ станет намного больше
 ARG WITH_MODEL=0
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DEFAULT_TIMEOUT=120 PIP_RETRIES=10
 WORKDIR /app/backend
 COPY backend/requirements.txt backend/requirements-model.txt ./
 RUN if [ "$WITH_MODEL" = "1" ]; then \
