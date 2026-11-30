@@ -1,6 +1,6 @@
 # Проверка автомобилей: детали и повреждения по фото
 
-[![CI](https://github.com/Oleg4311/vnedreid_hack/actions/workflows/ci.yml/badge.svg)](https://github.com/Oleg4311/vnedreid_hack/actions/workflows/ci.yml)
+[![CI](https://github.com/Oleg4311/car-damage-check/actions/workflows/ci.yml/badge.svg)](https://github.com/Oleg4311/car-damage-check/actions/workflows/ci.yml)
 
 Веб-приложение, которое по фотографиям машины определяет, какие детали видны, какие из них повреждены и чем именно. Результат показывается тремя способами: рамками на фото, подсветкой на схеме автомобиля и таблицей по деталям.
 
@@ -97,7 +97,7 @@ cd frontend && npm ci && npm run lint && npm test && npm run build
 
 ## Что было на хакатоне
 
-Состояние на конец хакатона отмечено тегом [`hackathon`](https://github.com/Oleg4311/vnedreid_hack/tree/hackathon): FastAPI с двумя моделями сегментации и сопоставлением повреждений с деталями, интерфейс на React с загрузкой фото, интерактивной схемой машины и таблицей, код обучения.
+Состояние на конец хакатона отмечено тегом [`hackathon`](https://github.com/Oleg4311/car-damage-check/tree/hackathon): FastAPI с двумя моделями сегментации и сопоставлением повреждений с деталями, интерфейс на React с загрузкой фото, интерактивной схемой машины и таблицей, код обучения.
 
 ## Что доработано после хакатона
 
