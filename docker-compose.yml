@@ -1,0 +1,11 @@
+services:
+  app:
+    build:
+      context: .
+      args:
+        WITH_MODEL: ${WITH_MODEL:-0}
+    ports:
+      - "127.0.0.1:${APP_PORT:-8140}:8000"
+    volumes:
+      # Сюда кладутся checkpoint_parts.pth и checkpoint_damages.pth (в git не попадают)
+      - ./models:/app/backend/app/models_weights:ro
