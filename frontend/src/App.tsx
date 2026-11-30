@@ -1,123 +1,186 @@
-import React, { useState, useCallback } from 'react';
-import { Button, Text } from '@gravity-ui/uikit';
-import styles from './App.module.css';
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Button, Text } from "@gravity-ui/uikit";
+import styles from "./App.module.css";
 
-import { InteractiveModel } from './components/interactive-model/InteractiveModel';
-import { PhotoUploader } from './components/photo-uploader/PhotoUploader';
-import { PhotosGallery } from './components/photos-galery/PhotosGallery';
-import { ResultsTable } from './components/results-table/ResultsTable';
+import { InteractiveModel } from "./components/interactive-model/InteractiveModel";
+import { PhotoUploader } from "./components/photo-uploader/PhotoUploader";
+import { PhotosGallery } from "./components/photos-galery/PhotosGallery";
+import { ResultsTable } from "./components/results-table/ResultsTable";
 
-import { PartStatus, initialData } from './constants';
+import { analyze, getDemo, getMeta, getStatus } from "./api";
+import type { AnalyzeResult, PartSummary, ServerStatus } from "./constants";
+import { emptyParts } from "./state";
+
+export interface Photo {
+	key: string;
+	file: File;
+	url: string;
+}
 
 export const App: React.FC = () => {
-    const [photos, setPhotos] = useState<File[]>([]);
-    const [tableData, setTableData] = useState<PartStatus[]>(initialData);
-    const [finalScore, setFinalScore] = useState<number | null>(null);
-    const [loading, setLoading] = useState(false);
+	const [photos, setPhotos] = useState<Photo[]>([]);
+	const [result, setResult] = useState<AnalyzeResult | null>(null);
+	const [server, setServer] = useState<ServerStatus | null>(null);
+	const [baseParts, setBaseParts] = useState<PartSummary[]>([]);
+	const [error, setError] = useState<string | null>(null);
+	const [loading, setLoading] = useState(false);
+	// Номер последнего запроса: ответ на устаревший запрос отбрасывается.
+	const requestId = useRef(0);
 
-    const handleAdd = useCallback((file: File) => {
-        setPhotos(prev => [...prev, file]);
-    }, []);
+	useEffect(() => {
+		Promise.all([getStatus(), getMeta()])
+			.then(([status, meta]) => {
+				setServer(status);
+				setBaseParts(emptyParts(meta));
+			})
+			.catch((reason: Error) => setError(reason.message));
+	}, []);
 
-    const handleRemove = useCallback((idx: number) => {
-        setPhotos(prev => prev.filter((_, i) => i !== idx));
-    }, []);
+	const resetAnalysis = useCallback(() => {
+		requestId.current += 1;
+		setResult(null);
+		setError(null);
+		setLoading(false);
+	}, []);
 
-    const handleResetAll = useCallback(() => {
-        setPhotos([]);
-        setTableData(initialData);
-        setFinalScore(null);
-    }, []);
+	const handleAdd = useCallback(
+		(file: File) => {
+			resetAnalysis();
+			const photo = {
+				key: crypto.randomUUID(),
+				file,
+				url: URL.createObjectURL(file),
+			};
+			setPhotos(prev => [...prev, photo]);
+		},
+		[resetAnalysis]
+	);
 
-    const handleResetAnalysis = useCallback(() => {
-        setTableData(initialData);
-        setFinalScore(null);
-    }, []);
+	const handleRemove = useCallback(
+		(key: string) => {
+			resetAnalysis();
+			const removed = photos.find(photo => photo.key === key);
+			if (removed) URL.revokeObjectURL(removed.url);
+			setPhotos(photos.filter(photo => photo.key !== key));
+		},
+		[photos, resetAnalysis]
+	);
 
-    const handleAnalyze = useCallback(async () => {
-        if (photos.length === 0) return;
-        setLoading(true);
+	const handleResetAll = useCallback(() => {
+		resetAnalysis();
+		photos.forEach(photo => URL.revokeObjectURL(photo.url));
+		setPhotos([]);
+	}, [photos, resetAnalysis]);
 
-        const formData = new FormData();
-        photos.forEach((file) => formData.append('files', file));
+	const run = useCallback(async (load: () => Promise<AnalyzeResult>) => {
+		const id = ++requestId.current;
+		setLoading(true);
+		setError(null);
+		setResult(null);
+		try {
+			const response = await load();
+			if (id === requestId.current) setResult(response);
+		} catch (reason) {
+			if (id === requestId.current) setError((reason as Error).message);
+		} finally {
+			if (id === requestId.current) setLoading(false);
+		}
+	}, []);
 
-        const resp = await fetch('http://localhost:8000/api/analyze', {
-            method: 'POST',
-            body: formData,
-        });
+	const isExample = result?.source === "hand_labeled_example";
+	const gallery = isExample
+		? result.photos.map(photo => ({
+				key: photo.name,
+				name: photo.name,
+				url: photo.image ?? "",
+				findings: photo.findings,
+			}))
+		: photos.map((photo, index) => ({
+				key: photo.key,
+				name: photo.file.name,
+				url: photo.url,
+				findings: result?.photos[index]?.findings ?? [],
+			}));
+	const parts = result?.parts ?? baseParts;
+	const demoMode = server?.mode === "demo";
 
-        const result = await resp.json();
+	return (
+		<div className={styles.layout}>
+			<header className={styles.header}>
+				<div className={styles.titleWrap}>
+					<Text variant="header-1" className={styles.title}>
+						Проверка битых авто
+					</Text>
+					<Text variant="body-2" className={styles.subtitle}>
+						Загрузите фото повреждений для анализа
+					</Text>
+				</div>
+				<div className={styles.actions}>
+					<PhotoUploader onAdd={handleAdd} />
+					<Button
+						view="action"
+						size="l"
+						onClick={() => run(() => analyze(photos.map(p => p.file)))}
+						disabled={photos.length === 0 || server?.mode !== "model"}
+						loading={loading}
+					>
+						Проанализировать
+					</Button>
+					<Button
+						view="outlined-action"
+						size="l"
+						onClick={() => run(getDemo)}
+						disabled={!server || loading}
+					>
+						Показать пример
+					</Button>
+					<Button view="flat" size="l" onClick={resetAnalysis}>
+						Сбросить анализ
+					</Button>
+					<Button view="flat" size="l" onClick={handleResetAll}>
+						Сбросить всё
+					</Button>
+				</div>
+			</header>
 
-        console.log('backend result:', result.data);
-        console.log('frontend base ids:', initialData.map(i => i.id));
+			<div className={styles.notices}>
+				{demoMode && (
+					<div className={styles.notice} role="status">
+						<strong>Демо-режим.</strong> Весов моделей на сервере нет, поэтому
+						анализ своих фотографий отключён. Кнопка «Показать пример» открывает
+						рисунки с ручной разметкой.
+						<details>
+							<summary>Чего не хватает</summary>
+							{server.problems.map(problem => (
+								<div key={problem}>{problem}</div>
+							))}
+						</details>
+					</div>
+				)}
+				{isExample && (
+					<div className={styles.example} role="status">
+						Это синтетический пример: картинки нарисованы, повреждения размечены
+						вручную. Это не результат нейросети.
+					</div>
+				)}
+				{error && (
+					<div className={styles.error} role="alert">
+						{error}
+					</div>
+				)}
+			</div>
 
-        const enriched: PartStatus[] = initialData.map(base => {
-            const match = result.data.find((p: any) => p.id === base.id);
-            return match
-                ? {
-                    ...base,
-                    status: match.status,
-                    score: typeof match.score === 'number' ? match.score : Number(match.score) || null,
-                    damage_class: match.damage_class,
-                    box: match.box,
-                }
-                : base;
-        });
+			<div className={styles.middle}>
+				<InteractiveModel parts={parts} />
+				<PhotosGallery
+					photos={gallery}
+					onRemove={isExample ? undefined : handleRemove}
+				/>
+			</div>
 
-        setTableData(enriched);
-        setFinalScore(result.finalScore);
-        setLoading(false);
-    }, [photos]);
-
-    return (
-        <div className={styles.layout}>
-            <header className={styles.header}>
-                <div className={styles.titleWrap}>
-                    <Text variant="header-1" className={styles.title}>
-                        Проверка битых авто
-                    </Text>
-                    <Text variant="body-2" className={styles.subtitle}>
-                        Загрузите фото повреждений для анализа
-                    </Text>
-                </div>
-                <div className={styles.actions}>
-                    <PhotoUploader onAdd={handleAdd} />
-                    <Button
-                        view="action"
-                        size="l"
-                        onClick={handleAnalyze}
-                        disabled={photos.length === 0}
-                        loading={loading}
-                    >
-                        Проанализировать
-                    </Button>
-                    <Button
-                        view="flat"
-                        size="l"
-                        onClick={handleResetAnalysis}
-                        disabled={loading}
-                    >
-                        Сбросить анализ
-                    </Button>
-                    <Button
-                        view="flat"
-                        size="l"
-                        onClick={handleResetAll}
-                        disabled={loading}
-                    >
-                        Сбросить всё
-                    </Button>
-                </div>
-            </header>
-
-            <div className={styles.middle}>
-                <InteractiveModel statuses={tableData} />
-                <PhotosGallery photos={photos} onRemove={handleRemove} />
-            </div>
-
-            <footer className={styles.footer}>
-                <ResultsTable data={tableData} finalScore={finalScore} />
-            </footer>
-        </div>
-    );
+			<footer className={styles.footer}>
+				<ResultsTable data={parts} finalScore={result?.finalScore ?? null} />
+			</footer>
+		</div>
+	);
 };
