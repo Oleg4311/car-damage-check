@@ -40,6 +40,10 @@
 		font-size: 11px;
 	}
 
+	.table th:last-child {
+		overflow-wrap: normal;
+	}
+
 	.table th,
 	.table td {
 		padding: 4px;
