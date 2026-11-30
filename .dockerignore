@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+**/__pycache__
+**/.venv
+**/.env
+**/.pytest_cache
+**/.ruff_cache
+**/models_weights
+**/*.pth
+**/*.pt
+models
+.git

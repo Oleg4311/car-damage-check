@@ -1,0 +1,22 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+.env
+.env.*
+!.env.example
+
+# Веса моделей и данные в репозиторий не кладутся
+models_weights/
+*.pth
+*.pt
+*.ckpt
+
+node_modules/
+dist/
+.idea/
+.DS_Store
+models/*
+!models/.gitkeep

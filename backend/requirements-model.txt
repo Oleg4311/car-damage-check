@@ -1,0 +1,5 @@
+# Нужны только для инференса с настоящими весами.
+-r requirements.txt
+torch>=2.4
+torchvision>=0.19
+segmentation-models-pytorch>=0.4,<0.7

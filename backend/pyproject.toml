@@ -1,0 +1,16 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+# Код обучения сохранён таким, каким был на хакатоне.
+extend-exclude = ["training"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+# File(...) в параметрах - обычная запись FastAPI.
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.File"]
