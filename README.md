@@ -101,7 +101,7 @@ cd frontend && npm ci && npm run lint && npm test && npm run build
 
 ## Что доработано после хакатона
 
-Доработки сделаны с помощью Claude Code.
+
 
 - Запуск: на чистой установке backend падал из-за отсутствующей зависимости OpenCV и требовал веса. Добавлены демо-режим, `scripts/run.py`, Docker, тесты и CI.
 - Анализируются все загруженные фото, а не только первое.
@@ -136,4 +136,4 @@ Stack: FastAPI, PyTorch with two MAnet segmentation models (parts and damages), 
 
 **Model weights are not included.** Without them the app runs in demo mode: analyzing your own photos is disabled, and the example button shows drawn pictures with hand-made masks, processed by the real post-processing code. It is not model output.
 
-Run with `docker compose up --build` or `python scripts/run.py`, then open http://127.0.0.1:8140. Real inference needs two checkpoints (see the Russian section above); it has not been run with trained weights after the rework, and no accuracy is claimed. The post-hackathon rework (bug fixes, demo mode, tests, CI, Docker) was done with the help of Claude Code. The state at the end of the hackathon is tagged `hackathon`.
+Run with `docker compose up --build` or `python scripts/run.py`, then open http://127.0.0.1:8140. Real inference needs two checkpoints (see the Russian section above); it has not been run with trained weights after the rework, and no accuracy is claimed. The post-hackathon rework (bug fixes, demo mode, tests, CI, Docker) was done later. The state at the end of the hackathon is tagged `hackathon`.
