@@ -1,5 +1,8 @@
 {
 	"name": "frontend-mvp",
+	"engines": {
+		"node": ">=22.18"
+	},
 	"private": true,
 	"version": "0.0.0",
 	"type": "module",
@@ -8,18 +11,17 @@
 		"build": "tsc -b && vite build",
 		"lint": "eslint .",
 		"preview": "vite preview",
-		"format": "prettier format . --write"
+		"test": "node --test src/state.test.ts",
+		"format": "prettier . --write",
+		"format:check": "prettier src --check"
 	},
 	"dependencies": {
 		"@gravity-ui/uikit": "^6.34.0",
-		"axios": "^1.7.7",
 		"react": "^18.3.1",
-		"react-dom": "^18.3.1",
-		"react-hook-form": "^7.53.2"
+		"react-dom": "^18.3.1"
 	},
 	"devDependencies": {
 		"@eslint/js": "^9.13.0",
-		"@gravity-ui/icons": "^2.11.0",
 		"@types/react": "^18.3.12",
 		"@types/react-dom": "^18.3.1",
 		"@vitejs/plugin-react": "^4.3.3",

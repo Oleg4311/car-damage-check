@@ -1,122 +1,146 @@
-from fastapi import FastAPI, UploadFile, File
-from fastapi.middleware.cors import CORSMiddleware
-from typing import List
-from pathlib import Path
-from PIL import Image
 import io
-import torch
-from torchvision import transforms as T
-import os
-from dotenv import load_dotenv
-import numpy as np
+import logging
 
-from app.schemas.response import PartStatusResponse, AnalyzeResponse, BBox
-from app.utils.inference import (
-    load_model, get_img_masks, get_dict_value_to_id, retrieve_meta_data
-)
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from PIL import Image, ImageOps
 
-# === Load environment ===
-load_dotenv()
+from app import demo
+from app.catalog import DAMAGES_BY_INDEX, PARTS_BY_INDEX
+from app.config import Settings, load_settings
+from app.schemas.response import AnalyzeResponse, PhotoResult, StatusResponse
+from app.utils.analysis import analyze_masks, summarize
 
-# === Config ===
-DEVICE = torch.device(os.getenv("DEVICE", "cuda" if torch.cuda.is_available() else "cpu"))
-ALLOW_ORIGINS = os.getenv("ALLOW_ORIGINS", "http://localhost:5173").split(",")
-PART_MODEL_PATH = os.getenv("PART_MODEL_PATH", "app/models_weights/checkpoint_parts.pth")
-DAMAGE_MODEL_PATH = os.getenv("DAMAGE_MODEL_PATH", "app/models_weights/checkpoint_damages.pth")
-
-PART_CLASSES = 22
-DAMAGE_CLASSES = 9
-
-# === Init FastAPI app ===
-app = FastAPI()
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=ALLOW_ORIGINS,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# === Load models ===
-car_part_model = load_model(PART_MODEL_PATH, PART_CLASSES, device="cpu")
-car_damage_model = load_model(DAMAGE_MODEL_PATH, DAMAGE_CLASSES, device="cpu")
-
-# === Load metadata ===
-damage_class_names, damage_class_ids = retrieve_meta_data("app/static/car_damage_meta.json")
-part_class_names, part_class_ids = retrieve_meta_data("app/static/car_parts_meta.json")
-
-damage_dict = get_dict_value_to_id(damage_class_names, damage_class_ids)
-part_dict = get_dict_value_to_id(part_class_names, part_class_ids)
-
-print(f"[DEBUG] Final part_dict: {part_dict}")
-
-# === Preprocessing ===
-preprocess = T.Compose([
-    T.Resize((320, 320)),
-    T.ToTensor(),
-    T.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
-])
+logger = logging.getLogger("uvicorn.error")
 
 
-@app.get("/api/meta")
-def get_meta():
-    return {
-        "damage_dict": damage_dict,
-        "car_part_dict": part_dict
-    }
+def load_engine(settings: Settings):
+    """Возвращает (движок, список причин, почему инференс недоступен)."""
+    problems = []
+    if not settings.part_model_path.is_file():
+        problems.append("Не найден файл весов модели деталей (PART_MODEL_PATH).")
+    if not settings.damage_model_path.is_file():
+        problems.append("Не найден файл весов модели повреждений (DAMAGE_MODEL_PATH).")
+    if problems:
+        return None, problems
+
+    try:
+        from app.utils.inference import SegmentationEngine
+
+        engine = SegmentationEngine(
+            settings.part_model_path, settings.damage_model_path, settings.device
+        )
+    except ImportError:
+        logger.exception("Нет зависимостей для инференса")
+        return None, ["Не установлены зависимости из requirements-model.txt."]
+    except Exception:
+        logger.exception("Не удалось загрузить модели")
+        return None, ["Файлы весов найдены, но модели не загрузились (подробности в логе)."]
+    return engine, []
 
 
-@app.post("/api/analyze", response_model=AnalyzeResponse)
-async def analyze(files: List[UploadFile] = File(...)):
-    content = await files[0].read()
-    img = Image.open(io.BytesIO(content)).convert("RGB")
+def create_app(settings: Settings | None = None, engine=None) -> FastAPI:
+    settings = settings or load_settings()
+    problems: list[str] = []
+    if engine is None:
+        engine, problems = load_engine(settings)
+    if engine is None:
+        logger.warning("Демо-режим: %s", " ".join(problems))
 
-    (part_probs, part_mask), (damage_probs, damage_mask) = get_img_masks(
-        car_part_model, car_damage_model, img, preprocess
+    app = FastAPI(title="Проверка автомобилей")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.allow_origins,
+        allow_methods=["GET", "POST"],
+        allow_headers=["*"],
     )
 
-    part_mask = torch.tensor(part_mask)
-    damage_probs = damage_probs.squeeze(0)  # [C, H, W]
-    results = []
+    @app.get("/api/status", response_model=StatusResponse)
+    def status():
+        return StatusResponse(
+            mode="model" if engine else "demo",
+            problems=problems,
+            maxFiles=settings.max_files,
+            maxFileMb=settings.max_file_mb,
+        )
 
-    for damage_class in range(damage_probs.shape[0]):
-        damage_bin = (damage_probs[damage_class] > 0.5).numpy().astype("uint8")
-        if damage_bin.sum() == 0:
-            continue
+    @app.get("/api/meta")
+    def meta():
+        return {
+            "parts": [
+                {"id": part.id, "label": part.label, "zones": list(part.zones)}
+                for part in PARTS_BY_INDEX.values()
+            ],
+            "damages": [
+                {"id": damage.id, "label": damage.label} for damage in DAMAGES_BY_INDEX.values()
+            ],
+        }
 
-        import cv2
-        contours, _ = cv2.findContours(damage_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        for cnt in contours:
-            x, y, w, h = cv2.boundingRect(cnt)
-            if w < 5 or h < 5:
-                continue
+    @app.get("/api/demo", response_model=AnalyzeResponse)
+    def demo_example():
+        photos, analyses = [], []
+        for example in demo.EXAMPLES:
+            analysis = analyze_masks(*demo.build_masks(example))
+            analyses.append(analysis)
+            photos.append(
+                PhotoResult(
+                    name=example.name,
+                    findings=analysis.findings,
+                    image=demo.to_data_url(demo.render(example)),
+                )
+            )
+        parts, final_score = summarize(analyses)
+        return AnalyzeResponse(
+            source="hand_labeled_example", photos=photos, parts=parts, finalScore=final_score
+        )
 
-            damage_crop = damage_bin[y:y + h, x:x + w]
-            part_crop = part_mask[y:y + h, x:x + w].numpy()
+    # Обычная (не async) функция: инференс занимает CPU и выполняется в пуле потоков.
+    @app.post("/api/analyze", response_model=AnalyzeResponse)
+    def analyze(files: list[UploadFile] = File(...)):
+        if engine is None:
+            raise HTTPException(
+                503,
+                "Анализ своих фотографий недоступен: модели не загружены. " + " ".join(problems),
+            )
+        if len(files) > settings.max_files:
+            raise HTTPException(413, f"Можно загрузить не больше {settings.max_files} фото.")
 
-            unique_parts, counts = np.unique(part_crop[damage_crop == 1], return_counts=True)
-            if len(unique_parts) == 0:
-                continue
+        # Сначала проверяются все файлы, чтобы не тратить инференс впустую.
+        images = [_read_image(file, settings.max_file_mb) for file in files]
 
-            best_part = int(unique_parts[np.argmax(counts)])
-            if best_part == 0:
-                continue
+        photos, analyses = [], []
+        for file, image in zip(files, images, strict=True):
+            analysis = analyze_masks(*engine.predict(image))
+            analyses.append(analysis)
+            photos.append(PhotoResult(name=file.filename or "photo", findings=analysis.findings))
+        parts, final_score = summarize(analyses)
+        return AnalyzeResponse(source="model", photos=photos, parts=parts, finalScore=final_score)
 
-            part_mask_bin = (part_mask == best_part).numpy().astype(int)
-            union = (damage_bin | part_mask_bin).sum()
-            intersection = (damage_bin & part_mask_bin).sum()
-            iou = intersection / union if union > 0 else 0
-            status = "Бита" if iou > 0.1 else "Не бита"
+    # Собранный фронтенд, если он есть: приложение работает с одного адреса.
+    if settings.frontend_dist.is_dir():
+        app.mount("/", StaticFiles(directory=settings.frontend_dist, html=True), name="frontend")
 
-            mapped_id = part_dict.get(best_part)
-            print(f"[DEBUG] best_part: {best_part}, mapped id: {mapped_id}, iou: {iou:.2f}")
+    return app
 
-            results.append(PartStatusResponse(
-                id=mapped_id or f"part_{best_part}",
-                status=status,
-                score=round(iou * 5, 2),
-                damage_class=damage_dict.get(damage_class, f"damage_{damage_class}"),
-                box=BBox(x=int(x), y=int(y), width=int(w), height=int(h))
-            ))
 
-    final_score = sum([r.score for r in results]) / len(results) if results else 0
-    return AnalyzeResponse(data=results, finalScore=final_score)
+def _read_image(file: UploadFile, max_mb: int) -> Image.Image:
+    limit = max_mb * 1024 * 1024
+    content = file.file.read(limit + 1)
+    if len(content) > limit:
+        raise HTTPException(413, f"Файл {file.filename} больше {max_mb} МБ.")
+    try:
+        image = Image.open(io.BytesIO(content))
+        # Поворот по EXIF, чтобы рамки совпадали с тем, что показывает браузер.
+        return ImageOps.exif_transpose(image).convert("RGB")
+    except (OSError, ValueError, Image.DecompressionBombError) as error:
+        raise HTTPException(400, f"Файл {file.filename} не является изображением.") from error
+
+
+def __getattr__(name: str):
+    # `uvicorn app.main:app` создаёт приложение при первом обращении,
+    # а импорт модуля в тестах не читает окружение и не загружает модели.
+    if name == "app":
+        globals()["app"] = create_app()
+        return globals()["app"]
+    raise AttributeError(name)
