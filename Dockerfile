@@ -8,7 +8,7 @@ COPY frontend/ ./
 RUN VITE_API_URL= npm run build
 
 # Backend, который заодно раздаёт собранный фронтенд
-FROM python:3.12-slim
+FROM python:3.15-slim
 # 1: добавить torch (CPU) и зависимости инференса; образ станет намного больше
 ARG WITH_MODEL=0
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DEFAULT_TIMEOUT=120 PIP_RETRIES=10
